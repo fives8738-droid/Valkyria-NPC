@@ -1,0 +1,14 @@
+integrations:
+  citizens:
+    enabled: true
+
+# auto prefers Citizens when available; native uses Paper mannequins;
+# citizens requires a working Citizens integration for new NPCs.
+# Existing NPCs keep their original provider to avoid duplicates.
+npc-provider: auto
+
+# Milliseconds between interactions with the same NPC by the same player.
+click-cooldown-ms: 500
+messages:
+  prefix: '&5&lValkyria &8>> &r'
+  no-permission: '&cYou cannot interact with this NPC.'
