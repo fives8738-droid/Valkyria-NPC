@@ -55,5 +55,5 @@ jobs:
               gh release upload "$tag" "$jar"
             fi
           else
-            gh release create "$tag" "$jar" --target "$GITHUB_SHA" --title "Valkyria-NPC $version" --notes "Fresh NPC rebuild; runtime verification on Paper 26.3 pending. See README."
+            gh release create "$tag" "$jar" --target "$GITHUB_SHA" --title "Valkyria-NPC $version" --notes "Original 0.1.8 NPC core restored, optional Citizens renderer. Runtime verification pending. See README."
           fi

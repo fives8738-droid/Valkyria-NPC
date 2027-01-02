@@ -1,17 +1,23 @@
 name: ValkyriaNPC
-version: '2.1.0'
-main: gg.valkyria.npc.ValkyriaNPC
-api-version: '1.21.11'
-softdepend: [Citizens]
+provides: [MiraNPC]
+version: 2.2.0
+main: gg.valkyria.npc.LegacyNpcPlugin
+api-version: '1.21'
+authors: [FiveS]
+description: Original NPC editor with optional Citizens skin rendering.
+softdepend: [Citizens, PlaceholderAPI, MiraFactions, ValkyriaFactions]
 commands:
-  vnpc:
-    aliases: [mnpc, valkyrianpc]
-    description: Manage Valkyria NPCs.
-    permission: valkyria.npc.admin
-    usage: /vnpc help
+  valkyrianpc:
+    aliases: [mnpc, miranpc, vnpc]
+    description: ValkyriaNPC editor and villager placement commands
+    usage: /valkyrianpc
+    permission: miranpc.admin
 permissions:
-  valkyria.npc.admin:
+  miranpc.admin:
+    description: Access to all ValkyriaNPC creation, editing and placement tools
     default: op
-  valkyria.npc.use:
-    default: true
 
+  valkyrianpc.admin:
+    default: false
+    children:
+      miranpc.admin: true
