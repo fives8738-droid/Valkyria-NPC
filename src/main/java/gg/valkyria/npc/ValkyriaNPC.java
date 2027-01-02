@@ -201,6 +201,31 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
     }
     @EventHandler public void quit(PlayerQuitEvent e) { cooldowns.remove(e.getPlayer().getUniqueId()); }
 
+    // Main-thread API for optional Valkyria integrations. No Citizens types leak out.
+    public List<String> getManagedNpcIds() { return ready ? List.copyOf(ids()) : List.of(); }
+    public boolean hasManagedNpc(String id) { return ready && id != null && goodId(id) && entry(id) != null; }
+    public Entity getManagedNpcEntity(String id) {
+        if (!hasManagedNpc(id)) return null;
+        ConfigurationSection s = entry(id);
+        try {
+            Entity entity = null;
+            if (nativeEntry(s)) entity = natives.get(id);
+            else if (citizenEntry(s) && citizensReady()) {
+                Object npc = citizens.lookup(s);
+                if (npc != null && Boolean.TRUE.equals(citizens.npcType.getMethod("isSpawned").invoke(npc))) {
+                    Object raw = citizens.npcType.getMethod("getEntity").invoke(npc);
+                    if (raw instanceof Entity e) entity = e;
+                }
+            }
+            return entity != null && entity.isValid() ? entity : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { return null; }
+    }
+    public boolean canUseManagedNpc(Player player, String id) {
+        if (!hasManagedNpc(id) || !player.isOnline() || !player.hasPermission("valkyria.npc.use")) return false;
+        String permission = entry(id).getString("permission", "");
+        return permission.isBlank() || player.hasPermission(permission);
+    }
+
     private void interact(Player player, String id) {
         if (!ready || !player.isOnline()) return;
         ConfigurationSection s = entry(id);
@@ -219,7 +244,12 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
         clicks.put(id, now);
         // A next-tick action avoids running commands inside an entity interaction callback.
         Bukkit.getScheduler().runTask(this, () -> {
-            if (!ready || !player.isOnline() || entry(id) != s) return;
+            if (!ready || !canUseManagedNpc(player, id) || entry(id) != s) return;
+            Entity entity = getManagedNpcEntity(id);
+            if (entity == null || entity.getWorld() != player.getWorld() || entity.getLocation().distanceSquared(player.getLocation()) > 64) return;
+            ManagedNpcInteractEvent event = new ManagedNpcInteractEvent(id, player, entity);
+            Bukkit.getPluginManager().callEvent(event);
+            if (event.isHandled()) return;
             for (Map<?, ?> action : s.getMapList("actions")) {
                 if (!player.isOnline()) break;
                 Object raw = action.get("command"), executor = action.get("as");
@@ -320,8 +350,9 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
     private void help(CommandSender sender) {
         tell(sender, "&e/vnpc create <id> [name] &7| /vnpc createwith <native|citizens> <id> [name]");
         tell(sender, "&e/vnpc bind <id> <Citizens ID> &7| /vnpc list &7| /vnpc info <id>");
-        tell(sender, "&e/vnpc move <id> &7| /vnpc rename <id> <name> &7| /vnpc skin <id> <username>");
+        tell(sender, "&e/vnpc move <id> &7| /vnpc rename <id> <name> &7| /mnpc set <id> <username>");
         tell(sender, "&e/vnpc action <id> add <player|console> <command> &7| /vnpc action <id> clear");
+        tell(sender, "&e/mnpc convert <id> citizens &7| migrate an owned native NPC");
         tell(sender, "&e/vnpc permission <id> <permission|none> &7| /vnpc remove <id> &7| /vnpc reload");
     }
 
@@ -409,6 +440,25 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
                 removeNative(id); data.set("npcs." + id, null); saveData(); tell(sender, "&aRemoved " + id + "."); return true;
             }
             if (!s.getBoolean("owned")) throw new IllegalArgumentException("External NPC: use Citizens to change its appearance/location. Valkyria manages its actions only.");
+            if (sub.equals("convert") && args.length == 3 && args[2].equalsIgnoreCase("citizens")) {
+                if (!nativeEntry(s)) throw new IllegalArgumentException("Only an owned native NPC can be converted.");
+                if (!citizensReady()) throw new IllegalStateException("Citizens integration is unavailable.");
+                Location at = location(s);
+                if (at == null || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4))
+                    throw new IllegalStateException("Load the NPC chunk first.");
+                Object created = citizens.create(s.getString("name", id), at);
+                try {
+                    String skin = s.getString("skin", "");
+                    if (goodSkin(skin)) citizens.skin(created, skin);
+                    s.set("provider", "citizens"); s.set("citizens-uuid", citizens.uuid(created).toString());
+                    s.set("citizens-id", citizens.id(created)); saveData();
+                } catch (Exception e) {
+                    s.set("provider", "native"); s.set("citizens-uuid", null); s.set("citizens-id", null);
+                    try { citizens.destroy(created); } catch (Exception cleanup) { getLogger().severe("Conversion rollback could not remove Citizens NPC: " + cleanup); }
+                    throw e;
+                }
+                removeNative(id); tell(sender, "&aConverted " + id + " to Citizens; actions and ID preserved."); return true;
+            }
             if (sub.equals("move") && args.length == 2 && sender instanceof Player p) {
                 if (citizenEntry(s)) citizens.move(requireCitizen(s), p.getLocation());
                 storeLocation(s, p.getLocation()); saveData(); refreshNative(id); tell(sender, "&aMoved."); return true;
@@ -419,9 +469,9 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
                 if (citizenEntry(s)) citizens.rename(requireCitizen(s), name);
                 s.set("name", name); saveData(); refreshNative(id); tell(sender, "&aRenamed."); return true;
             }
-            if (sub.equals("skin") && args.length == 3 && goodSkin(args[2])) {
+            if ((sub.equals("skin") || sub.equals("set")) && args.length == 3 && goodSkin(args[2])) {
                 if (citizenEntry(s)) citizens.skin(requireCitizen(s), args[2]);
-                s.set("skin", args[2]); saveData(); refreshNative(id); tell(sender, "&aSkin saved."); return true;
+                s.set("skin", args[2]); saveData(); refreshNative(id); tell(sender, "&aSkin requested and saved for " + id + "."); return true;
             }
             help(sender);
         } catch (Exception | LinkageError e) {
@@ -433,9 +483,11 @@ public final class ValkyriaNPC extends JavaPlugin implements Listener, CommandEx
     @Override public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
         if (!sender.hasPermission("valkyria.npc.admin")) return List.of();
         Collection<String> candidates = List.of();
-        if (args.length == 1) candidates = List.of("help", "create", "createwith", "bind", "list", "info", "move", "rename", "skin", "action", "permission", "remove", "reload");
+        if (args.length == 1) candidates = List.of("help", "create", "createwith", "bind", "list", "info", "move", "rename", "skin", "set", "convert", "action", "permission", "remove", "reload");
         else if (args.length == 2 && args[0].equalsIgnoreCase("createwith")) candidates = List.of("native", "citizens", "auto");
-        else if (args.length == 2 && Set.of("info", "move", "rename", "skin", "action", "permission", "remove").contains(args[0].toLowerCase(Locale.ROOT))) candidates = ids();
+        else if (args.length == 2 && Set.of("info", "move", "rename", "skin", "set", "convert", "action", "permission", "remove").contains(args[0].toLowerCase(Locale.ROOT))) candidates = ids();
+        else if (args.length == 3 && args[0].equalsIgnoreCase("convert")) candidates = List.of("citizens");
+        else if (args.length == 3 && (args[0].equalsIgnoreCase("set") || args[0].equalsIgnoreCase("skin"))) candidates = Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         else if (args.length == 3 && args[0].equalsIgnoreCase("action")) candidates = List.of("add", "clear");
         else if (args.length == 4 && args[0].equalsIgnoreCase("action") && args[2].equalsIgnoreCase("add")) candidates = List.of("player", "console");
         String partial = args[args.length - 1].toLowerCase(Locale.ROOT);

@@ -1,11 +1,11 @@
 name: ValkyriaNPC
-version: '2.0.0'
+version: '2.1.0'
 main: gg.valkyria.npc.ValkyriaNPC
 api-version: '1.21.11'
 softdepend: [Citizens]
 commands:
   vnpc:
-    aliases: [valkyrianpc]
+    aliases: [mnpc, valkyrianpc]
     description: Manage Valkyria NPCs.
     permission: valkyria.npc.admin
     usage: /vnpc help
@@ -14,3 +14,4 @@ permissions:
     default: op
   valkyria.npc.use:
     default: true
+
